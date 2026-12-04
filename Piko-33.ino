@@ -42,44 +42,7 @@
 #include "io.h"
 
 
-// from pikocore for bpm calcs on clk input
-// this is unused, deprecate?
-// #include "runningavg.h"
-// RunningAverage ra;
-volatile int clk_display;
-uint32_t clk_sync_last;
 
-// clock timer 
-#define TIMER_INTERRUPT_DEBUG         0
-#define _TIMERINTERRUPT_LOGLEVEL_     4
-// Can be included as many times as necessary, without `Multiple Definitions` Linker Error
-#include "RPi_Pico_TimerInterrupt.h"
-unsigned int SWPin = CLOCKIN;
-#define TIMER0_INTERVAL_MS       1
-#define DEBOUNCING_INTERVAL_MS   2// 80
-// #define LOCAL_DEBUG              1
-
-
-// Init RPI_PICO_Timer, can use any from 0-15 pseudo-hardware timers
-RPI_PICO_Timer ITimer0(0);
-
-volatile unsigned long rotationTime = 0;
-float RPM       = 0.00;
-float avgRPM    = 0.00;
-volatile int debounceCounter;
-
-// input clk tracking
-volatile int clk_state_last; // track the CLOCKIN pin state.
-
-int clk_state = 0;
-
-
-bool sync = false; // used to detect if we have input sync
-
-bool extsyncactive = false;
-#define EXTSYNCGIVEUPGAP 2000
-// #define SYNCACTIVE_DEBUG
-uint32_t timelastextsync = 0;
 
 
 
@@ -384,161 +347,6 @@ void HandleNoteOn(uint8_t channel, uint8_t note, uint8_t velocity) {
 
 
 
-bool TimerHandler0(struct repeating_timer *t)
-{  
-  (void) t;  
-  //if( digitalRead(SWPin) && clk_state_last != digitalRead(SWPin) && debounceCounter >= DEBOUNCING_INTERVAL_MS)
-  if( digitalRead(SWPin) && clk_state_last != digitalRead(SWPin))
-  {
-    //min time between pulses has passed
-    // calculate bpm
-    RPM = (float) ( 60000.0f / ( rotationTime * TIMER0_INTERVAL_MS ) / 2.0f );
-    //use running avg NOT volatile on timer
-    //ra.Update(RPM);
-    clk_display = RPM;
-    // these are for the sequencer
-    sync = true;
-    if (!extsyncactive) {
-     extsyncactive = true;
-     sync_status = 0;
-    #ifdef SYNCACTIVE_DEBUG    
-      Serial.println("extsyncactive switching to true");
-    #endif  
-    }
-    timelastextsync = millis();
-    clockin_received=1;
-    if (pulsetimer_running)
-        {
-          if ( clockincounter == 99 ) {
-            clockincounter = 0;
-            pulsetimer_running=0;
-            syncgap = millis() - pulsetimer;
-            syncgap_newvalue = 1;
-          } else {
-          clockincounter = (clockincounter++ % 8);
-          if ( clockincounter == 0 ) {
-            pulsetimer_running=0;
-            syncgap = millis() - pulsetimer;
-            syncgap_newvalue = 1;
-            indexAtPulse = read_index();
-            if (sync_status == 0){     // reset and get baseline
-                sync_sequencers_and_indexes();
-                #ifdef SYNCGAP_DEBUG
-                  //sync_gap_debug_cnt=8;
-                  Serial.print("sync_status = "); Serial.print(sync_status);
-                  Serial.println(",Sync reset happened (status 0)");
-                #endif
-                if (update_baseline_syncgap) {   // the baseline_syncgap should not change unless there is a change of tempo, or the syncgap is not maintainable
-                   baseline_syncgap = syncgap;
-                     
-                   #ifdef SYNCGAP_DEBUG 
-                       Serial.println("Baseline syncgap updated (status 0)");
-                       Serial.println("Moving to status 1");
-                   #endif
-                  sync_status++; 
-                } else {
-                  if (num_consecutive_resets > 2) {
-                    update_baseline_syncgap=1; // baseline_syncgap is not maintainable, so take a new reading
-                    num_consecutive_resets=0;  
-                   #ifdef SYNCGAP_DEBUG 
-                       Serial.println("Too many resets (status 0)");
-                       Serial.println("Stay at status 0 to reset and take new Baseline syncgap ");
-                   #endif
-                  } else {
-                    ++num_consecutive_resets;
-                    sync_status++;
-                   #ifdef SYNCGAP_DEBUG 
-                       Serial.println("We did a reset but we kept the baseline_syncgap as before (status 0)");
-                       Serial.println("Moving to status 1");
-                   #endif
-                  }
-                }
-
-            } else if  (sync_status == 1){     // maintain against baseline
-               #ifdef SYNCGAP_DEBUG
-               //if (sync_gap_debug_cnt > 0 ) {
-                 Serial.print("baseline_syncgap = "); Serial.print(baseline_syncgap);
-                 Serial.print(",syncgap = "); Serial.println(syncgap);
-               //}
-               #endif
-               if (( baseline_syncgap > (syncgap-2)  ) && (baseline_syncgap < (syncgap+2)  ) ) {
-               #ifdef SYNCGAP_DEBUG
-                  Serial.println("Sync gap OK (status 1)");
-               #endif                
-                sync_ok_count++;
-                num_consecutive_resets=0;
-                if (sync_ok_count > 2 ) {
-                    sync_ok_count=2;
-                    update_baseline_syncgap=0;    // do not update baseline_syncgap any more unless tempo changes or multiple consecutive sync attempts fail
-                  #ifdef SYNCGAP_DEBUG
-                 // if (sync_gap_debug_cnt > 0 ) {
-                  // --sync_gap_debug_cnt;
-                   Serial.println("Sync is stable (status 1)");
-                  //}
-                  #endif
-                }
-
-               } else {
-
-                 if (sync_ok_count > 0 ) {
-                  sync_ok_count--; 
-                 } else {
-                    sync_status = 0;
-                    #ifdef SYNCGAP_DEBUG
-                    //sync_gap_debug_cnt=8;
-                    Serial.println("Unable to maintain sync-gap - do a reset  (status 1)");
-                    Serial.println("Moving to status 0 for reset.");
-                    #endif
-                }
-                            
-               }
-            } else {
-              sync_status = 0;
-                    #ifdef SYNCGAP_DEBUG
-                    Serial.println("ERROR: Moving to status 0 for reset.");
-                    #endif
-            }
-
-          }
-        } 
-        }
-
-#if (TIMER_INTERRUPT_DEBUG > 0)
-      Serial.print("rt = "); Serial.print(RPM);
-      //Serial.print("RPM = "); Serial.print(ra.Value());
-      Serial.print(", rotationTime ms = "); Serial.println(rotationTime * TIMER0_INTERVAL_MS);
-#endif
-    rotationTime = 0;
-    debounceCounter = 0;
-  }
-  else
-  {
-    debounceCounter++;
-  }
-  if (rotationTime >= 1000)
-  {
-    // If idle, set RPM to 0, don't increase rotationTime
-    sync = false ;// flag for seq.h
-
-    RPM = 0;
-#if (TIMER_INTERRUPT_DEBUG > 0)   
-    Serial.print("RPM = "); Serial.print(RPM); Serial.print(", rotationTime = "); Serial.println(rotationTime);
-#endif  
-    rotationTime = 0;
-  }
-  else
-  {
-    rotationTime++;
-  }
-  clk_state_last = digitalRead(SWPin);
-  
-  
-
-
-  return true;
-}
-
-
 
 // edit a step on a track
 void edit_step(int track,int step) {
@@ -579,16 +387,10 @@ void display_value(int16_t value, int32_t time, int16_t blinks){
 void setup() {      
 
  Serial.begin(115200);
-  Serial.print(F("\nStarting RPM_Measure on ")); Serial.println(BOARD_NAME);
-  Serial.println(RPI_PICO_TIMER_INTERRUPT_VERSION);
+
   Serial.print(F("CPU Frequency = ")); Serial.print(F_CPU / 1000000); Serial.println(F(" MHz"));
     // Interval in microsecs
-  if(ITimer0.attachInterruptInterval(TIMER0_INTERVAL_MS * 1000, TimerHandler0))
-  {
-    Serial.print(F("Starting  ITimer0 OK, millis() = ")); Serial.println(millis());
-  }  else {
-    Serial.println(F("Can't set ITimer0. Select another freq. or timer"));
-   }
+
   Serial.flush();   
 
 // Serial.print("Number of Samples ");
@@ -625,6 +427,8 @@ void setup() {
 
   pinMode(CLOCKOUT, OUTPUT);
   pinMode(CLOCKIN, INPUT_PULLUP);
+  
+  attachInterrupt(digitalPinToInterrupt(CLOCKIN), clockin_isr, CLOCKIN_EDGE);
 
   pinMode(23, OUTPUT); // thi is to switch to PWM for power to avoid ripple noise
   digitalWrite(23, HIGH);  
@@ -644,8 +448,6 @@ void setup() {
   MIDI.begin(MIDI_CHANNEL_OMNI);
   */
 
-  // set up runningavg
-  // ra.Init(5);
 
 
   for (int i=0; i< NUM_VOICES; ++i) { // silence all voices by setting sampleindex to last sample
@@ -653,8 +455,7 @@ void setup() {
   } 
   display_value(NUM_SAMPLES,DISPLAY_TIME,NOBLINKS); // show number of samples on the display
 
-  timelastextsync = millis();
-  extsyncactive = false;
+
 
 
 }
@@ -856,12 +657,9 @@ void loop() {
 
 
 
-// MIDI.read();  // do serial MIDI
-  if (extsyncactive) {
-     do_clocks();  // process sequencer clocks
-  } else {
-     do_clocks_int();  // process sequencer clocks
-  }
+
+  do_clocks();  // process sequencer clocks
+
   scanbuttons();
 
 // reading A/D seems to cause noise in the audio so don't do it too often
@@ -891,30 +689,7 @@ void loop() {
     }
   }
 
-  if (extsyncactive && ((millis()-timelastextsync)>EXTSYNCGIVEUPGAP)) {
-    extsyncactive = false;
-    #ifdef SYNCACTIVE_DEBUG
-      Serial.println("extsyncactive switching to false");
-    #endif
-  }
 
-  // check if we have a new bpm value from interrupt
-  // since debouncing is flaky, force more than 1 bpm diff
-    //if (ra.Value() != bpm && ra.Value() > 49) {
-  if (extsyncactive) {
-    if ((RPM  > bpm + 1 || RPM < bpm -1) && RPM > 49) {
-        //reset = true; //reset seq
-        int16_t prev_bpm = bpm;
-        bpm = RPM ;
-        if ( bpm == 0){
-          bpm = prev_bpm;
-        }
-        #ifdef SYNCGAP_DEBUG
-          Serial.println("Change of tempo detected, update the update_baseline_syncgap");
-        #endif
-        update_baseline_syncgap=1;
-    }
-  }
 }
 
 // second core setup
