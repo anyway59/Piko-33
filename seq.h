@@ -18,6 +18,44 @@ int16_t useMIDIclock = 0; // true if we are using MIDI clock
 long clocktimer = 0; // clock rate in ms
 bool reset = false; // used to reset bpm from CLOCKIN interrupt
 
+// #define DEBUG_CLOCK  // uncomment for clock-in debug serial output
+
+// Clock-in sync state (external pulse detection)
+uint8_t clock_pin_last = 0;       // previous state of clock pin (rising edge detect)
+uint32_t clock_sync_ms = 0;       // ms between last two clock pulses
+uint32_t last_clock_time = 0;     // millis() timestamp of last clock pulse
+uint32_t clock_hits = 0;          // total clock ticks received
+uint8_t syncing_clicks = 0;       // clicks during sync priming phase
+bool is_syncing = false;          // true during initial sync priming
+bool do_sync_play = false;        // true when synced playback active
+uint32_t bpm_input = 0;           // calculated BPM from incoming clock
+
+// 5-sample running average for BPM smoothing (matching pikocore's RunningAverage)
+struct RunningAvg {
+  uint8_t index;
+  uint8_t count;
+  uint32_t buffer[5];
+
+  void Init(uint8_t size) {
+    index = 0;
+    count = size;
+    for (uint8_t i = 0; i < count; i++) buffer[i] = 0;
+  }
+
+  void Update(uint32_t val) {
+    buffer[index] = val;
+    index = (index + 1) % count;
+  }
+
+  uint32_t Value() {
+    uint32_t sum = 0;
+    for (uint8_t i = 0; i < count; i++) sum += buffer[i];
+    return sum / count;
+  }
+};
+
+RunningAvg ra;
+
 // table of 24 ppqn clock dividers for 4/4 time 1/32,1/16,1/8,1/4,1/2,1 bar,2 bars,4 bars
 int16_t divtable[] = {3,6,12,24,48,96,192,384};
 
@@ -137,19 +175,38 @@ void sync_sequencers(void) {
   }
 }
 
-// must be called regularly for sequencer to run
-// hard wired to 16th notes at the moment
-void do_clocks(void) {
-  //long clockperiod= (long)(((60.0/(float)bpm)/PPQN)*1000);
-  long clockperiod = (long)(((60.0 / (float)bpm) / NOTE_DURATION) * 1000);
-  
-  if ( (millis() - clocktimer) > clockperiod || reset) {
-    clocktimer = millis();
-    clocktick(clockperiod);
-    digitalWrite(CLOCKOUT, 1); // external clock high
-    // reset reset for interrupt
-    reset = false;
+// restart every track so that the next tick lands on step 0
+void restart_sequencers(void) {
+  for (uint8_t track = 0; track < NTRACKS; ++track) {
+    seq[track].index = DEFAULT_SEQ_STEPS - 1;
+    seq[track].clockticks = 1;
   }
-  if ((millis() - clocktimer) > CLOCKPULSE) digitalWrite(CLOCKOUT, 0); // external clock low
 }
+
+// one tick: used by both the internal and the external clock
+void fire_tick(long clockperiod) {
+  clocktimer = millis();
+  clocktick(clockperiod);
+  digitalWrite(CLOCKOUT, 1);
+}
+
+#include "clockin.h"   // needs bpm, clocktimer, restart_sequencers(), fire_tick()
+
+void do_clocks(void) {
+#if CLOCKIN_ENABLED
+  bool external = clockin_service();
+#else
+  bool external = false;
+#endif
+  if (!external) {
+    long clockperiod = (long)(((60.0 / (float)bpm) / NOTE_DURATION) * 1000);
+    if ((millis() - clocktimer) > clockperiod || reset) {
+      reset = false;
+      fire_tick(clockperiod);
+    }
+  }
+  if ((millis() - clocktimer) > CLOCKPULSE) digitalWrite(CLOCKOUT, 0);
+}
+
+
 

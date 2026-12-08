@@ -48,6 +48,8 @@
 //#define SAMPLERATE 44100 // VCC-GND 16mb flash boards won't overclock fast enough for 44khz ?
 // #define DEBUG_ON
 
+#define CLOCKIN  17  // clock-in jack, same GPIO as pikocore CLOCK_PIN
+
 PWMAudio DAC(PWMOUT);  // 16 bit PWM audio
 
 /* no MIDI for now
@@ -407,6 +409,7 @@ void setup() {
   pinMode(FNLED,OUTPUT);
 
   pinMode(CLOCKOUT, OUTPUT);
+  clockin_init();
 
   pinMode(23, OUTPUT); // thi is to switch to PWM for power to avoid ripple noise
   digitalWrite(23, HIGH);  
@@ -478,7 +481,7 @@ void loop() {
       if (held) {
           // normal functions on pots
           int newbpm=map(potvalue[2],POT_MIN,POT_MAX,50,305); // precalculate possible new BPM
-          if(!potlock[2] && (bpm !=newbpm)) {
+          if(!potlock[2] && !clockin_is_locked() && (bpm != newbpm)) {
             bpm=newbpm; // set BPM
             display_value(bpm-50,DISPLAY_TIME,NOBLINKS); // show BPM Pikocore style
           }
