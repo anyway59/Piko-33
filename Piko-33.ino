@@ -44,6 +44,8 @@
 //#define MONITOR_CPU1  // define to monitor Core 2 CPU usage on pin CPU_USE
 //#define MONITOR_MAIN_LOOP // pulse CPU_USE pin every time we go thru the main loop 
 
+#define DEBUG_COMBO
+
 #define SAMPLERATE 22050
 //#define SAMPLERATE 44100 // VCC-GND 16mb flash boards won't overclock fast enough for 44khz ?
 // #define DEBUG_ON
@@ -221,11 +223,11 @@ uint16_t pitchtable[25]= {
 //#include "Angular_Techno_Set/samples.h"   // Techno
 //#include "Acoustic3/samples.h"   // acoustic drums
 //#include "Pico_kit/samples.h"   // assorted samples
-//#include "testkit/samples.h"   // small kit for testing
+#include "testkit/samples.h"   // small kit for testing
 //#include "Trashrez/samples.h"
 //#include "world/samples.h"
 //#include "testchords/samples.h"
-#include "303samples/samples.h"
+//#include "303samples/samples.h"
 
 #define NUM_SAMPLES (sizeof(sample)/sizeof(sample_t)) 
 
@@ -463,9 +465,9 @@ void loop() {
 
 // UI is driven by button clicks and presses (holds) which we handle here
   switch (buttonvector) {
-    case (BUTTONPRESSED(BUTPAGE)): 
     case (BUTTONPRESSED(BUTSHIFT)): // a button was pressed so start timing it to see if its a click or a hold
       display_value(1<<(7-current_track),FASTBLINK_TIME,NUMFASTBLINKS); // show the current track
+    case (BUTTONPRESSED(BUTPAGE)): 
     case (BUTTONPRESSED(BUT0)):
     case (BUTTONPRESSED(BUT1)):
     case (BUTTONPRESSED(BUT2)):
@@ -614,10 +616,24 @@ void loop() {
       break;
     case (BUTTONRELEASED(BUT7)):  // button was released
       if (!held) toggle_step(current_track,7+FN2nd*8);  // !held means button was clicked   
-      break; 
+      break;
+    // === NEW CASE: Hold PAGE + click BUT0 ===
+    case (BUTTONRELEASED(BUT0) | BUTTONDOWN(BUTPAGE)):
+      // PAGE was held down while BUT0 was released — combo (c) detected
+      // Note: `!held` is NOT checked here because buttontimer doesn't
+      // update when B is pressed while A is already held
+#ifdef DEBUG_COMBO
+      Serial.println("COMBO: PAGE+STEP0");
+#endif
+      display_value(128,FASTBLINK_TIME,NUMFASTBLINKS);  // Flash LED 0 to acknowledge button combo
+	  // Clock "stop-and-wait" to be triggered here
+      break;	  
     case (BUTTONDOWN(BUT0) | BUTTONRELEASED (BUT3)): // "or" is actually "and" in this case since both states have to match
       seq[current_track].enabled=!seq[current_track].enabled; // toggle track on and off
-    break;   
+    break;
+    // debug: dump interesting unhandled buttonvector values
+    default:
+      break;   
   }
 
 
