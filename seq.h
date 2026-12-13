@@ -9,6 +9,7 @@
 #define PPQN 24  // clocks per quarter note
 #define NOTE_DURATION (PPQN/6) // sixteenth note duration
 #define CLOCKPULSE 15 // was 15duration of clock out pulse
+#define STOP_AND_WAIT_TIMEOUT_MS 6000  // 6s timeout for stop-and-wait mode
 
 int16_t bpm = TEMPO;
 int32_t lastMIDIclock; // timestamp of last MIDI clock
@@ -19,6 +20,10 @@ long clocktimer = 0; // clock rate in ms
 bool reset = false; // used to reset bpm from CLOCKIN interrupt
 
 // #define DEBUG_CLOCK  // uncomment for clock-in debug serial output
+
+// Stop-and-wait: pauses the sequencer clock until the next external pulse
+uint8_t stop_and_wait = 0;        // 0=off, 1=armed (waiting for pulse)
+uint32_t stop_and_wait_timer = 0; // millis() when stop-and-wait was armed
 
 // Clock-in sync state (external pulse detection)
 uint8_t clock_pin_last = 0;       // previous state of clock pin (rising edge detect)
@@ -195,6 +200,18 @@ void fire_tick(long clockperiod) {
 void do_clocks(void) {
 #if CLOCKIN_ENABLED
   bool external = clockin_service();
+  if (stop_and_wait) {
+    // Stop-and-wait: internal clock frozen until next external pulse
+    // Timeout: if no pulse for STOP_AND_WAIT_TIMEOUT_MS ms, resume at internal BPM
+    if (millis() - stop_and_wait_timer > STOP_AND_WAIT_TIMEOUT_MS) {
+      stop_and_wait = 0;
+      clocktimer = millis();  // reset timer to avoid immediate catch-up tick
+    } else {
+      // Still waiting — suppress internal tick, maintain CLOCKOUT pulse
+      if ((millis() - clocktimer) > CLOCKPULSE) digitalWrite(CLOCKOUT, 0);
+      return;
+    }
+  }
 #else
   bool external = false;
 #endif

@@ -3,7 +3,7 @@
 #define CLOCKIN_H
 
 #define CLOCKIN_ENABLED          1
-#define CLOCKIN_DEBUG            2     // 0 off, 1 events + 1 Hz status, 2 + every pulse, 3 + every tick
+#define CLOCKIN_DEBUG            0     // 0 off, 1 events + 1 Hz status, 2 + every pulse, 3 + every tick
 #define CLOCKIN_USE_ISR          1     // 1 = GPIO interrupt timestamps pulses, 0 = poll in loop() like pikocore
 #define CLOCKIN_PULSES_PER_BEAT  2     // pikocore: 1 pulse = 1 eighth note
 #define CLOCKIN_TICKS_PER_BEAT   NOTE_DURATION   // what do_clocks() uses today
@@ -173,6 +173,11 @@ static void ci_on_pulse(uint32_t t_us, uint32_t n_in_batch) {
   ci_sub_next = 1;
   fire_tick((long)(ci_tick_us / 1000));          // tick first, log afterwards
   clockin_bpm_check("after-pulse-tick");
+  // Stop-and-wait: first incoming pulse clears the flag
+  if (stop_and_wait) {
+    stop_and_wait = 0;
+    CI_LOG("[CI] stop-and-wait cleared by pulse #%lu\n", (unsigned long)ci_pulses);
+  }
   if (!first)
     CI_LOG2("[CI] pulse #%lu gap=%luus bpm_in=%.1f avg=%.1f (n=%d) tick=%luus lat=%luus\n", (unsigned long)ci_pulses,
             (unsigned long)gap, (double)bpm_in, (double)ci_bpm, ci_ring_n, (unsigned long)ci_tick_us, (unsigned long)lat);

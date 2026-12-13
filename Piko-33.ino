@@ -626,13 +626,24 @@ void loop() {
       Serial.println("COMBO: PAGE+STEP0");
 #endif
       display_value(128,FASTBLINK_TIME,NUMFASTBLINKS);  // Flash LED 0 to acknowledge button combo
-	  // Clock "stop-and-wait" to be triggered here
+	  // Arm stop-and-wait: next external pulse restarts the sequencer clock
+	  stop_and_wait = 1;
+	  restart_sequencers();
+	  stop_and_wait_timer = millis();
+#ifdef DEBUG_COMBO
+	  Serial.println("SW: ARMED");
+#endif
       break;	  
     case (BUTTONDOWN(BUT0) | BUTTONRELEASED (BUT3)): // "or" is actually "and" in this case since both states have to match
       seq[current_track].enabled=!seq[current_track].enabled; // toggle track on and off
     break;
     // debug: dump interesting unhandled buttonvector values
     default:
+      if (buttonvector != 0 && buttonvector != 524800) {
+        // 524800 = BUTTONDOWN(PAGE) — expected idle-hold, too noisy
+        // Serial.print("UV: ");
+        // Serial.println(buttonvector);
+      }
       break;   
   }
 
